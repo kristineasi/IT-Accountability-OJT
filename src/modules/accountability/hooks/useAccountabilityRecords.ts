@@ -60,10 +60,8 @@ export const useAccountabilityRecords = () => {
       }));
       setRecords(loaded);
     } catch {
-      setError("Unable to load records from Firestore. Showing local records instead.");
-      const local = readLocal();
-      setRecords(local);
-      writeLocal(local);
+      setError("Access denied or unable to load records from Firestore.");
+      setRecords([]);
     } finally {
       setLoading(false);
     }

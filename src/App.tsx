@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import {
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signOut,
+  User
+} from "firebase/auth";
 import { useReactToPrint } from "react-to-print";
 import { EmployeeForm } from "./modules/accountability/components/EmployeeForm";
 import { BorrowingReceiptForm } from "./modules/accountability/components/BorrowingReceiptForm";
@@ -32,6 +38,12 @@ import { SoftwareInventoryRecords } from "./modules/software-inventory/component
 import { useSoftwareInventoryRecords } from "./modules/software-inventory/hooks/useSoftwareInventoryRecords";
 import { SoftwareInventoryRecord } from "./modules/software-inventory/types/softwareInventory";
 import { HeaderBar } from "./shared/components/HeaderBar";
+import {
+  adminUid,
+  auth,
+  isAdminUidConfigured,
+  isFirebaseConfigured
+} from "./shared/firebase/firebase";
 
 const trimRecord = (record: AccountabilityRecord): AccountabilityRecord => {
   const next = { ...record };
@@ -54,9 +66,24 @@ type ModuleKey =
   | "returned-assets";
 
 function App() {
+  const [authReady, setAuthReady] = useState(false);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authError, setAuthError] = useState("");
+  const [loginEmail, setLoginEmail] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [showLanding, setShowLanding] = useState(true);
   const [selectedModule, setSelectedModule] = useState<ModuleKey | null>(null);
-  const { records, loading, useLocalMode, createRecord, updateRecord, removeRecord, reload } =
+  const {
+    records,
+    loading,
+    error: accountabilityError,
+    useLocalMode,
+    createRecord,
+    updateRecord,
+    removeRecord,
+    reload
+  } =
     useAccountabilityRecords();
   const [editingRecord, setEditingRecord] = useState<AccountabilityRecord | null>(null);
   const [selectedRecord, setSelectedRecord] = useState<AccountabilityRecord | null>(null);
@@ -71,6 +98,7 @@ function App() {
   const {
     records: softwareRecords,
     loading: softwareLoading,
+    error: softwareError,
     createRecord: createSoftwareRecord,
     updateRecord: updateSoftwareRecord,
     removeRecord: removeSoftwareRecord
@@ -104,6 +132,58 @@ function App() {
   const ipadPrintRef = useRef<HTMLDivElement>(null);
   const returnedAssetsPrintRef = useRef<HTMLDivElement>(null);
   const disposalPrintRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isFirebaseConfigured || !isAdminUidConfigured) {
+      setAuthReady(true);
+      return;
+    }
+
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (user && user.uid !== adminUid) {
+        setAuthError("Not authorized. Only the configured admin can access this system.");
+        setAuthUser(null);
+        void signOut(auth);
+        setAuthReady(true);
+        return;
+      }
+
+      setAuthUser(user);
+      setAuthError("");
+      setAuthReady(true);
+    });
+
+    return () => unsubscribe();
+  }, []);
+
+  const handleLogin = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setAuthError("");
+
+    if (!loginEmail.trim() || !loginPassword.trim()) {
+      setAuthError("Email and password are required.");
+      return;
+    }
+
+    try {
+      setIsLoggingIn(true);
+      const credential = await signInWithEmailAndPassword(auth, loginEmail.trim(), loginPassword);
+      if (credential.user.uid !== adminUid) {
+        await signOut(auth);
+        setAuthError("Not authorized. This account is not the configured admin.");
+        return;
+      }
+      setLoginPassword("");
+    } catch {
+      setAuthError("Login failed. Check your admin email/password and Firebase config.");
+    } finally {
+      setIsLoggingIn(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    await signOut(auth);
+  };
 
   const handlePrint = useReactToPrint({
     content: () => printRef.current,
@@ -475,6 +555,100 @@ function App() {
     setSelectedModule(null);
   };
 
+  if (!isFirebaseConfigured) {
+    return (
+      <div className="app-shell">
+        <section className="panel">
+          <h2>Firebase Setup Required</h2>
+          <p className="helper-text">
+            Configure Firebase environment values before using this admin-only system.
+          </p>
+          <div className="error-box">
+            <p>Set these environment variables and restart the dev server:</p>
+            <p>VITE_FIREBASE_API_KEY</p>
+            <p>VITE_FIREBASE_AUTH_DOMAIN</p>
+            <p>VITE_FIREBASE_PROJECT_ID</p>
+            <p>VITE_FIREBASE_STORAGE_BUCKET</p>
+            <p>VITE_FIREBASE_MESSAGING_SENDER_ID</p>
+            <p>VITE_FIREBASE_APP_ID</p>
+            <p>VITE_FIREBASE_ADMIN_UID</p>
+          </div>
+        </section>
+      </div>
+    );
+  }
+
+  if (!isAdminUidConfigured) {
+    return (
+      <div className="app-shell">
+        <section className="panel">
+          <h2>Admin UID Required</h2>
+          <p className="helper-text">
+            Set VITE_FIREBASE_ADMIN_UID to the Firebase Authentication UID of your admin user.
+          </p>
+        </section>
+      </div>
+    );
+  }
+
+  if (!authReady) {
+    return (
+      <div className="app-shell">
+        <section className="panel">
+          <h2>Checking Admin Session...</h2>
+          <p className="helper-text">Please wait while authentication is validated.</p>
+        </section>
+      </div>
+    );
+  }
+
+  if (!authUser) {
+    return (
+      <div className="app-shell">
+        <section className="panel" style={{ maxWidth: "460px", margin: "32px auto" }}>
+          <h2>Admin Login</h2>
+          <p className="helper-text">Sign in with the configured admin account to access this system.</p>
+
+          {authError && (
+            <div className="error-box">
+              <p>{authError}</p>
+            </div>
+          )}
+
+          <form className="form-grid" onSubmit={handleLogin}>
+            <label className="field field-span">
+              <span>Email</span>
+              <input
+                type="email"
+                value={loginEmail}
+                onChange={(event) => setLoginEmail(event.target.value)}
+                placeholder="admin@example.com"
+                autoComplete="username"
+              />
+            </label>
+
+            <label className="field field-span">
+              <span>Password</span>
+              <input
+                type="password"
+                value={loginPassword}
+                onChange={(event) => setLoginPassword(event.target.value)}
+                placeholder="Enter admin password"
+                autoComplete="current-password"
+              />
+            </label>
+
+            <div className="actions">
+              <button type="submit" disabled={isLoggingIn}>
+                {isLoggingIn ? "Signing in..." : "Sign In"}
+              </button>
+            </div>
+          </form>
+        </section>
+      </div>
+    );
+  }
+
   if (showLanding) {
     return (
       <LandingPage
@@ -511,7 +685,14 @@ function App() {
 
   return (
     <div className={`app-shell ${moduleThemeClass}`}>
-      <HeaderBar localMode={useLocalMode} title={headerTitle} />
+      <HeaderBar
+        localMode={useLocalMode}
+        title={headerTitle}
+        userEmail={authUser.email ?? "Admin"}
+        onLogout={() => {
+          void handleLogout();
+        }}
+      />
       <div className="layout">
         <aside className="sidebar">
           <nav className="sidebar-nav">
@@ -747,6 +928,13 @@ function App() {
         </aside>
 
         <main className="main-content">
+          {(accountabilityError || softwareError) && (
+            <div className="error-box">
+              {accountabilityError && <p>{accountabilityError}</p>}
+              {softwareError && <p>{softwareError}</p>}
+            </div>
+          )}
+
           {isAccountabilityModule && activeView === "form" && (
             <EmployeeForm
               editingRecord={editingRecord}

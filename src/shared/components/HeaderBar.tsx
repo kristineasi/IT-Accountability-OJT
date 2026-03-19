@@ -1,9 +1,15 @@
 interface HeaderBarProps {
   localMode: boolean;
   title?: string;
+  userEmail?: string;
+  onLogout?: () => void;
 }
 
-export const HeaderBar = ({ title = "IT Accountability Form" }: HeaderBarProps) => {
+export const HeaderBar = ({
+  title = "IT Accountability Form",
+  userEmail,
+  onLogout
+}: HeaderBarProps) => {
   return (
     <header className="header-bar">
       <div className="header-logo">
@@ -23,8 +29,13 @@ export const HeaderBar = ({ title = "IT Accountability Form" }: HeaderBarProps) 
               <path d="M14.8 16.2c.3-1.6 1.5-2.6 3.1-2.6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
             </svg>
           </span>
-          <p>Admin</p>
+          <p>{userEmail || "Admin"}</p>
         </div>
+        {onLogout && (
+          <button type="button" className="ghost" onClick={onLogout}>
+            Logout
+          </button>
+        )}
       </div>
     </header>
   );
